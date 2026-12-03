@@ -28,10 +28,40 @@ const USERS_COLS = ['id', 'email', 'name', 'role', 'pin', 'active', 'createdAt']
 const AUDITLOGS_COLS = ['id', 'at', 'actor', 'action', 'detail'];
 const SETTINGS_COLS = ['key', 'value'];
 
+// AC Service is a second, fully separate business area inside the same
+// spreadsheet. Impact keeps its original tab names; AC always uses AC_ tabs.
+let ACTIVE_BUSINESS = 'impact';
+const AC_PREFIX = 'AC_';
+function normalizeBusiness(value) { return toText(value).toLowerCase() === 'ac' ? 'ac' : 'impact'; }
+function columnsFor(sheetName) {
+  const all = {};
+  all[INVENTORY_SHEET] = INVENTORY_COLS; all[PURCHASES_SHEET] = PURCHASES_COLS;
+  all[DAILYSALES_SHEET] = DAILYSALES_COLS; all[WORKSHOPREPAIRS_SHEET] = WORKSHOPREPAIRS_COLS;
+  all[REPAIRPARTS_SHEET] = REPAIRPARTS_COLS; all[CUSTOMERS_SHEET] = CUSTOMERS_COLS;
+  all[SUPPLIERS_SHEET] = SUPPLIERS_COLS; all[STOCKMOVEMENTS_SHEET] = STOCKMOVEMENTS_COLS;
+  all[USERS_SHEET] = USERS_COLS; all[AUDITLOGS_SHEET] = AUDITLOGS_COLS; all[SETTINGS_SHEET] = SETTINGS_COLS;
+  return all[sheetName];
+}
+function scopedSheetName(sheetName) { return ACTIVE_BUSINESS === 'ac' ? AC_PREFIX + sheetName : sheetName; }
+function getScopedSheet(ss, sheetName) {
+  const name = scopedSheetName(sheetName);
+  let sh = ss.getSheetByName(name);
+  // Only AC tabs are created automatically. Existing Impact data is never
+  // created, cleared, changed or deleted by an AC request.
+  if (!sh && ACTIVE_BUSINESS === 'ac') {
+    sh = ss.insertSheet(name);
+    const cols = columnsFor(sheetName);
+    sh.getRange(1, 1, 1, cols.length).setValues([cols]);
+    sh.getRange(1, 1, 1, cols.length).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
 function withScope(sheetName, fn) {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const sh = ss.getSheetByName(sheetName);
-  if (!sh) throw new Error('Missing sheet: ' + sheetName);
+  const sh = getScopedSheet(ss, sheetName);
+  if (!sh) throw new Error('Missing sheet: ' + scopedSheetName(sheetName));
   const rows = sh.getRange(1, 1, sh.getMaxRows(), sh.getMaxColumns()).getValues();
   const header = rows.length ? rows[0].map(v => String(v || '').trim()) : [];
   const data = rows.slice(1).filter(r => r[0] !== '' && r[0] !== null).map(r => {
@@ -44,8 +74,8 @@ function withScope(sheetName, fn) {
 
 function writeTable(sheetName, rows, columns) {
   const ss = SpreadsheetApp.openById(SPREADSHEET_ID);
-  const sh = ss.getSheetByName(sheetName);
-  if (!sh) throw new Error('Missing sheet: ' + sheetName);
+  const sh = getScopedSheet(ss, sheetName);
+  if (!sh) throw new Error('Missing sheet: ' + scopedSheetName(sheetName));
   sh.clearContents();
   sh.getRange(1, 1, 1, columns.length).setValues([columns]);
   if (rows.length) {
@@ -86,7 +116,7 @@ function getSetting(key, fallback) {
 }
 
 function handleGetAll() {
-  const data = {};
+  const data = { business: ACTIVE_BUSINESS };
   data.items = [];
   data.purchases = [];
   data.sales = [];
@@ -107,6 +137,7 @@ function handleGetAll() {
 
 function doPost(e) {
   const body = (e && e.postData && e.postData.contents) ? (() => { try { return JSON.parse(e.postData.contents); } catch (err) { return e.parameter || {}; } })() : (e.parameter || {});
+  ACTIVE_BUSINESS = normalizeBusiness(body.business);
   const action = toText(body.action);
   const actor = toText(body.actor || 'system');
 
